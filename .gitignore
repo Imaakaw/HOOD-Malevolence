@@ -1,1 +1,6 @@
 dist/
+# HOOD's own files: the installer links them from each player's Steam copy, they never go in this repo
+*.dll
+steam_appid.txt
+HM.exe
+*.pck
