@@ -1,15 +1,22 @@
 extends Node
 ## Before HM joins a server: the server's own mods. A HOOD Dedicated Server lists them on its game port + 1
 ## (http://<server>:<port + 1>/mods.json, hood_server/server_mod_share.gd). Mods we don't have, or have in another
-## version, are downloaded into user://mods (the game's own loader looks there too), each file checked by MD5; then
-## the game's loader turns the server's mods on (with the player's consent: hm_ui.gd asks once per server) and turns
-## off gameplay mods that server doesn't run, so its mod check lets us in. A server that shares nothing (or another
-## kind of host) is joined as it is.
+## version, are downloaded into user://mods/<mod id> (the game's own loader looks there too), each file checked by
+## SHA-256; then the game's loader turns the server's mods on and turns off gameplay mods that server doesn't run, so
+## its mod check lets us in. The player is asked first every time something is downloaded or turned on (hm_ui.gd).
+## A server that shares nothing (or another kind of host) is joined as it is.
+## Everything a server sends is untrusted: ids must be valid mod ids, paths plain relative names, sizes capped.
+## shortcut: plain HTTP, so someone on the network path could swap a file and its hash together; the player's yes
+## is the guard. Upgrade: sign the list with a key the server shows in the server list.
 
 const MODS := "user://mods"
+const MAX_FILES := 2000
+const MAX_FILE_BYTES := 1073741824   # 1 GB per file
+const MAX_LIST_BYTES := 1048576
 
 var _http: HTTPRequest
 var _es := TranslationServer.get_locale().begins_with("es")
+var _segment := RegEx.create_from_string("^[A-Za-z0-9 _()+\\-][A-Za-z0-9 _.()+\\-]*$")
 
 
 func _t(es: String, en: String) -> String:
@@ -26,9 +33,9 @@ func _ready() -> void:
 	add_child(_http)
 
 
-## {ok, shared, restart, got} or {ok: false, message} or {ok: false, ask: [server mods to download]}.
-## [param trusted]: the player said yes to this server's mods. [param progress]: (text) for the screen.
-func prepare(address: String, port: int, trusted: bool, progress: Callable) -> Dictionary:
+## {ok, shared, restart, got} or {ok: false, message} or {ok: false, ask: [mods to download or turn on]}.
+## [param allowed]: the player just said yes. [param progress]: (text) for the screen.
+func prepare(address: String, port: int, allowed: bool, progress: Callable) -> Dictionary:
 	var base := "http://%s:%d" % [("[%s]" % address) if address.contains(":") else address, port + 1]
 	var list: Variant = await _get_json(base + "/mods.json")
 	var mods := HoodMods.loader()
@@ -39,15 +46,19 @@ func prepare(address: String, port: int, trusted: bool, progress: Callable) -> D
 		mine[String(row["id"])] = row
 	var server_ids := {}
 	var get: Array = []
-	for m in list["mods"]:
-		if not m is Dictionary or String(m.get("id", "")) == "":
+	var turn_on: Array = []
+	for m: Variant in list["mods"]:
+		if not m is Dictionary or not HoodMods.valid_id(String(m.get("id", ""))):
 			continue
-		server_ids[String(m["id"])] = true
-		var have: Variant = mine.get(String(m["id"]))
+		var id := String(m["id"])
+		server_ids[id] = true
+		var have: Variant = mine.get(id)
 		if have == null or String(have.get("version", "")) != String(m.get("version", "")):
 			get.append(m)
-	if not get.is_empty() and not trusted:
-		return {"ok": false, "ask": get}
+		elif not bool(have.get("running", false)):
+			turn_on.append(have)
+	if not (get.is_empty() and turn_on.is_empty()) and not allowed:
+		return {"ok": false, "ask": get + turn_on}
 	for i in get.size():
 		var m: Dictionary = get[i]
 		progress.call(_t("Descargando los mods del servidor (%d/%d): %s", "Downloading the server's mods (%d/%d): %s")
@@ -79,6 +90,7 @@ func prepare(address: String, port: int, trusted: bool, progress: Callable) -> D
 
 func _get_json(url: String) -> Variant:
 	_http.download_file = ""
+	_http.body_size_limit = MAX_LIST_BYTES
 	_http.timeout = 10.0   # a host that shares nothing answers at once (port closed); a dead link must not hang
 	if _http.request(url) != OK:
 		return null
@@ -88,55 +100,79 @@ func _get_json(url: String) -> Variant:
 	return JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
 
 
-## One mod: a folder (every file) or a packed .zip / .pck, into user://mods. "" when done, else why not.
+## One mod: a folder (every file) into user://mods/<id>, or a packed .zip / .pck as user://mods/<id>.<zip|pck>.
+## "" when done, else why not.
 func _download(base: String, m: Dictionary) -> String:
+	var bad := _t("El servidor mandó un mod no válido: %s", "The server sent a bad mod: %s") % String(m["id"])
 	var root := ProjectSettings.globalize_path(MODS)
-	var files: Dictionary = m.get("files", {})
-	var jobs: Array = []   # [url, target, md5]
-	if m.has("dir"):
+	var id := String(m["id"])
+	if not m.get("files") is Dictionary or (m["files"] as Dictionary).size() > MAX_FILES:
+		return bad
+	var files: Dictionary = m["files"]
+	var jobs: Array = []   # [url, target, sha256]
+	if m.get("dir") is String:
 		var dir_name := String(m["dir"])
-		if not _safe(dir_name):
-			return _t("El servidor mandó un nombre de mod no válido.", "The server sent a bad mod name.")
-		var dir := root.path_join(dir_name)
-		_remove(dir, root)
-		for rel: String in files:
-			if not _safe(rel):
-				return _t("El servidor mandó una ruta no válida: %s", "The server sent a bad path: %s") % rel
+		if not _safe(dir_name) or dir_name.contains("/"):
+			return bad
+		var dir := root.path_join(id)
+		for key: Variant in files:
+			if not key is String or not files[key] is String or not _safe(String(key)):
+				return bad
+			var rel := String(key)
 			var url_rel := PackedStringArray()
 			for part in rel.split("/"):
 				url_rel.append(part.uri_encode())
 			jobs.append([base + "/mods/" + dir_name.uri_encode() + "/" + "/".join(url_rel), dir.path_join(rel), String(files[rel])])
-	elif m.has("file"):
+	elif m.get("file") is String:
 		var file_name := String(m["file"])
-		if not _safe(file_name) or file_name.contains("/"):
-			return _t("El servidor mandó un nombre de mod no válido.", "The server sent a bad mod name.")
-		jobs.append([base + "/mods/" + file_name.uri_encode(), root.path_join(file_name), String(files.get(file_name, ""))])
+		var ext := file_name.get_extension().to_lower()
+		if not _safe(file_name) or file_name.contains("/") or not ext in ["zip", "pck"] or not files.get(file_name) is String:
+			return bad
+		jobs.append([base + "/mods/" + file_name.uri_encode(), root.path_join("%s.%s" % [id, ext]), String(files[file_name])])
+	else:
+		return bad
+	# the old copy of this mod, in whichever form we saved it, goes first
+	_remove(root.path_join(id), root)
+	for ext in ["zip", "pck"]:
+		DirAccess.remove_absolute(root.path_join("%s.%s" % [id, ext]))
 	_http.timeout = 0.0   # big files take as long as they take
+	_http.body_size_limit = MAX_FILE_BYTES
 	for job: Array in jobs:
 		DirAccess.make_dir_recursive_absolute(String(job[1]).get_base_dir())
 		_http.download_file = String(job[1])
 		if _http.request(String(job[0])) != OK:
+			_http.download_file = ""
 			return _t("No se pudo descargar %s.", "Could not download %s.") % String(job[1]).get_file()
 		var res: Array = await _http.request_completed
-		if res[0] != HTTPRequest.RESULT_SUCCESS or res[1] != 200 or FileAccess.get_md5(String(job[1])) != String(job[2]):
+		if res[0] != HTTPRequest.RESULT_SUCCESS or res[1] != 200 or FileAccess.get_sha256(String(job[1])) != String(job[2]):
 			_http.download_file = ""
+			DirAccess.remove_absolute(String(job[1]))
 			return _t("No se pudo descargar %s del servidor.", "Could not download %s from the server.") % String(job[1]).get_file()
 	_http.download_file = ""
 	return ""
 
 
-## A relative path from a server: no "..", no drive, no backslash, no leading slash.
-static func _safe(path: String) -> bool:
-	return path != "" and not path.contains("..") and not path.begins_with("/") and not path.contains(":") \
-		and not path.contains("\\")
+## A relative path from a server: plain names joined by "/" (letters, digits, space, _ . ( ) + -), no part that is
+## empty, "." / "..", starts with a dot or ends with a dot or space (Windows would change it).
+func _safe(path: String) -> bool:
+	if path == "" or path.length() > 240:
+		return false
+	for part in path.split("/"):
+		if _segment.search(part) == null or part.ends_with(".") or part.ends_with(" "):
+			return false
+	return true
 
 
-## An old copy of a server mod goes before the new one comes (only ever inside user://mods).
+## An old copy of a server mod goes before the new one comes (only ever a folder inside user://mods).
 static func _remove(dir: String, root: String) -> void:
-	if not dir.begins_with(root + "/") or not DirAccess.dir_exists_absolute(dir):
+	if not dir.begins_with(root + "/") or dir.get_base_dir() != root or not DirAccess.dir_exists_absolute(dir):
 		return
+	_remove_tree(dir)
+
+
+static func _remove_tree(dir: String) -> void:
 	for f in DirAccess.get_files_at(dir):
 		DirAccess.remove_absolute(dir.path_join(f))
 	for d in DirAccess.get_directories_at(dir):
-		_remove(dir.path_join(d), root)
+		_remove_tree(dir.path_join(d))
 	DirAccess.remove_absolute(dir)

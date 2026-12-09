@@ -7,13 +7,16 @@ del menú de HOOD: lista de servidores (red local, lista pública, un directorio
 IP:puerto, **CONECTAR**, **AJUSTES** (la ventana del juego) y **SALIR**. Al salir del servidor vuelves a
 esa pantalla, con el motivo si se cortó.
 
-**Mods de los servidores:** al conectar, HM pregunta al servidor qué mods usa (TCP puerto + 1). Si te falta alguno, la
-primera vez te pregunta si confías en ese servidor (avisa si los mods llevan código), los descarga a
-`%APPDATA%\HOOD_Malevolence\mods`, comprueba cada archivo, los enciende, apaga los mods de juego que ese servidor no
-usa y entra. Si algún mod necesita reiniciar el juego, HM se reinicia solo y vuelve a conectar (`hm/hm_server_mods.gd`).
+**Mods de los servidores:** al conectar, HM pregunta al servidor qué mods usa (TCP puerto + 1). Si hay que descargar o
+encender alguno, te pregunta antes, cada vez (avisa si los mods llevan código). Luego los descarga a
+`%APPDATA%\HOOD_Malevolence\mods\<id del mod>`, comprueba cada archivo (SHA-256), los enciende, apaga los mods de juego
+que ese servidor no usa y entra. Si algún mod necesita reiniciar el juego, HM se reinicia solo y vuelve a conectar
+(`hm/hm_server_mods.gd`). Todo lo que manda el servidor se trata como no fiable: nombres y rutas se comprueban y hay
+límite de tamaño. La descarga va por HTTP sin cifrar: solo acepta mods de servidores en los que confíes.
 
 **Panel de admin (F9):** dentro de un HOOD Dedicated Server, si eres admin, F9 abre el panel de comandos
-(`hm/hm_admin.gd`).
+(`hm/hm_admin.gd`). Ser admin pide una llave secreta que el servidor le da a tu HM cuando el dueño escribe
+`setgroup` contigo dentro; HM la guarda por servidor. Sin la llave, poner el nombre de cuenta de otro no sirve.
 
 **Necesita HOOD comprado e instalado en Steam:** HM no trae archivos del juego. Al arrancar busca HOOD en tus
 bibliotecas de Steam (el manifiesto de la app 5165390; una carpeta copiada a mano no cuenta) y comprueba que Steam
@@ -46,12 +49,16 @@ main menu: server list (this network, the public list, a directory, favorites an
 **CONNECT**, **SETTINGS** (the game's own window) and **QUIT**. Leaving a server brings you back to that
 screen, with the reason when the connection dropped.
 
-**Server mods:** on connect, HM asks the server which mods it runs (TCP port + 1). When you lack any, the first time
-it asks whether you trust that server (with a warning when the mods run code), downloads them into
-`%APPDATA%\HOOD_Malevolence\mods`, checks every file, turns them on, turns off gameplay mods that server doesn't run
-and joins. When a mod needs a game restart, HM restarts by itself and connects again (`hm/hm_server_mods.gd`).
+**Server mods:** on connect, HM asks the server which mods it runs (TCP port + 1). Whenever some must be downloaded or
+turned on, it asks you first, every time (with a warning when the mods run code). Then it downloads them into
+`%APPDATA%\HOOD_Malevolence\mods\<mod id>`, checks every file (SHA-256), turns them on, turns off gameplay mods that
+server doesn't run and joins. When a mod needs a game restart, HM restarts by itself and connects again
+(`hm/hm_server_mods.gd`). Everything a server sends is untrusted: names and paths are checked, sizes capped. The
+download is plain HTTP: only accept mods from servers you trust.
 
-**Admin panel (F9):** on a HOOD Dedicated Server, admins open the command panel with F9 (`hm/hm_admin.gd`).
+**Admin panel (F9):** on a HOOD Dedicated Server, admins open the command panel with F9 (`hm/hm_admin.gd`). Being an
+admin takes a secret key the server gives your HM when the owner runs `setgroup` while you play; HM keeps it per
+server. Without the key, typing someone else's account name gets nobody in.
 
 **It needs HOOD bought and installed on Steam:** HM ships no game file. At start it finds HOOD in your Steam libraries
 (app 5165390's manifest; a folder copied by hand does not count) and checks Steam is running on an account that owns

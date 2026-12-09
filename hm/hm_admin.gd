@@ -2,8 +2,12 @@ extends Node
 ## HM's admin panel (F9) for HOOD Dedicated Server. The server's side is hood_server/server_admin.gd, a node at
 ## /root/HoodServer/HoodServerAdmin: this node sits at the same path in HM (hm.gd makes it) and has the same five
 ## RPCs (Godot matches them by name and order), so the panel asks the server and the server answers here.
-## Who may use it: the server owner types `setgroup "Name" admin|mod` in the server console. admin = everything,
-## mod = players (heal, kick) and announcements. The server checks the group again on every command.
+## Who may use it: the server owner types `setgroup "Name" admin|mod` in the server console while that player plays.
+## admin = everything, mod = players (heal, kick) and announcements. The server checks the group again on every
+## command. An account name alone proves nothing (a server without Steam can't check it), so with the group the
+## server sends this game a secret admin key; HM keeps it per server (KEYS_FILE) and shows it when F9 opens.
+
+const KEYS_FILE := "user://hm_admin_keys.json"   # "server address:port" -> admin key that server gave us
 
 const C_GLASS := Color(0.07, 0.07, 0.095, 0.97)
 const C_FIELD := Color(1, 1, 1, 0.06)
@@ -77,9 +81,9 @@ func _rpc_announce(text: String) -> void:
 	UIManager.toast(_t("Admin: %s", "Admin: %s") % text, UIManager.ToastKind.INFO, 6.0)
 
 
-## Sent to the server (it answers with _rpc_panel); never run here.
+## Sent to the server with our admin key for it (it answers with _rpc_panel); never run here.
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_hello() -> void:
+func _rpc_hello(_key: String) -> void:
 	pass
 
 
@@ -114,6 +118,35 @@ func _rpc_reply(text: String, players: Array) -> void:
 	_fill_players(players)
 
 
+## The server made us admin / mod: its key, kept for the next time.
+@rpc("authority", "call_remote", "reliable")
+func _rpc_key(key: String) -> void:
+	var server := _server()
+	if server == "" or key.length() != 64:
+		return
+	var keys := _keys()
+	keys[server] = key
+	var f := FileAccess.open(KEYS_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(keys))
+
+
+func _keys() -> Dictionary:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(KEYS_FILE)) if FileAccess.file_exists(KEYS_FILE) else null
+	return data if data is Dictionary else {}
+
+
+## "address:port" of the server we play on ("" when not on one).
+func _server() -> String:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var host: ENetPacketPeer = enet.get_peer(NetUtil.SERVER_ID) if enet != null else null
+	return "%s:%d" % [host.get_remote_address(), host.get_remote_port()] if host != null else ""
+
+
+func _hello() -> void:
+	_rpc_hello.rpc_id(NetUtil.SERVER_ID, String(_keys().get(_server(), "")))
+
+
 # ------------------------------------------------------------------------------------------------ panel
 
 func _input(e: InputEvent) -> void:
@@ -138,7 +171,7 @@ func _open() -> void:
 	_group_chip.text = "…"
 	_say(_t("Preguntando al servidor…", "Asking the server…"), false)
 	_fill_lists()
-	_rpc_hello.rpc_id(NetUtil.SERVER_ID)
+	_hello()
 
 
 func _close() -> void:
@@ -278,7 +311,7 @@ func _build() -> void:
 	left.add_child(pb)
 	for b in [[_t("Curar", "Heal"), func() -> void: _send("heal " + _target())],
 			[_t("Expulsar", "Kick"), func() -> void: _send("kick " + _target())],
-			[_t("Actualizar", "Refresh"), func() -> void: _rpc_hello.rpc_id(NetUtil.SERVER_ID)]]:
+			[_t("Actualizar", "Refresh"), func() -> void: _hello()]]:
 		var btn := _button(b[0], b[1])
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.add_child(btn)

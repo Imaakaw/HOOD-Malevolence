@@ -12,7 +12,6 @@ const OFFICIAL_LIST := "https://raw.githubusercontent.com/Imaakaw/HOOD-Mod-Loade
 const FAV_FILE := "user://hm_favorites.json"
 const RECENT_FILE := "user://hm_recent.json"
 const DIRECTORY_FILE := "user://hm_directory.txt"
-const TRUST_FILE := "user://hm_trusted_servers.json"   # "address:port" of servers whose mods the player accepted
 const RECENT_MAX := 12
 
 const C_TINT := Color(0.035, 0.02, 0.055, 0.6)
@@ -247,14 +246,15 @@ func _go(page: int) -> void:
 
 # ------------------------------------------------------------------------------------------------ connecting
 
-## CONNECT: first the server's own mods (hm_server_mods.gd: downloaded and turned on, after the player said yes to
-## this server once), a restart when the game needs one for them (HM comes back straight into this server), then in.
+## CONNECT: first the server's own mods (hm_server_mods.gd: downloaded and turned on, after the player says yes each
+## time there is something new), a restart when the game needs one for them (HM comes back straight into this
+## server), then in. [param trusted]: the player just said yes.
 func _connect_to(r: Dictionary, trusted := false) -> void:
 	if r.is_empty() or Net.is_online() or _preparing:
 		return
 	_preparing = true
 	_say(_t("Mirando los mods del servidor…", "Looking at the server's mods…"), false)
-	var prep: Dictionary = await _server_mods.prepare(String(r["address"]), int(r["port"]), trusted or _trusted(r),
+	var prep: Dictionary = await _server_mods.prepare(String(r["address"]), int(r["port"]), trusted,
 		func(text: String) -> void: _say(text, false))
 	_preparing = false
 	if prep.has("ask"):
@@ -264,12 +264,13 @@ func _connect_to(r: Dictionary, trusted := false) -> void:
 			names.append("%s %s" % [m.get("name", m["id"]), m.get("version", "")])
 			code = code or bool(m.get("runs_code", false))
 		var yes: bool = await _confirm(_t("Este servidor usa mods", "This server uses mods"),
-			_t("Para entrar hay que descargar del servidor:\n%s", "To join, these come from the server:\n%s") % "\n".join(names)
+			_t("Para entrar hay que descargar o encender estos mods:\n%s", "To join, these mods get downloaded or turned on:\n%s") % "\n".join(names)
 			+ ("\n\n" + _t("Algunos ejecutan código en tu PC. Descárgalos solo si confías en este servidor.",
 				"Some run code on your PC. Only download them if you trust this server.") if code else ""),
-			_t("DESCARGAR Y ENTRAR", "DOWNLOAD AND JOIN"))
+			_t("DESCARGAR Y ENTRAR", "DOWNLOAD AND JOIN"),
+			# tests: a yes only for a server on this PC (whoever runs one here owns this PC anyway)
+			OS.get_cmdline_user_args().has("--hm-dialog-shot=yes") and _bare(String(r["address"])) in ["127.0.0.1", "localhost"])
 		if yes:
-			_trust(r)
 			_connect_to(r, true)
 		else:
 			_say(_t("No se descargó nada.", "Nothing was downloaded."), false)
@@ -568,7 +569,7 @@ func _mods_text(r: Dictionary, mine: String) -> String:
 	var have := mine.split(",", false)
 	var parts := PackedStringArray()
 	for i in need.size():
-		var id := need[i].get_slice("@", 0)
+		var id := need[i].get_slice("@", 0).replace("[", "[lb]")   # a server's text, never markup
 		var number := ws[i].to_int() if i < ws.size() else 0
 		if have.has(need[i]):
 			parts.append("[color=#%s]✓[/color] %s" % [C_OK.to_html(false), id])
@@ -850,34 +851,22 @@ func _build_dialog() -> void:
 	col.add_child(row)
 
 
-func _confirm(title: String, text: String, yes_text: String) -> bool:
+func _confirm(title: String, text: String, yes_text: String, test_yes := false) -> bool:
 	_dialog_title.text = title
 	_dialog_text.text = text
 	_dialog_yes.text = yes_text
 	_dialog.visible = true
-	if OS.get_cmdline_user_args().has("--hm-dialog-shot"):   # tests: a picture of the question, then CANCEL
+	if OS.get_cmdline_user_args().has("--hm-dialog-shot") or test_yes:   # tests: a picture of the question, then the answer
 		(func() -> void:
 			var hm := get_node(^"/root/HoodMalevolence")
 			while hm.get_children().any(func(n: Node) -> bool: return n is CanvasLayer and (n as CanvasLayer).layer == 120):
 				await get_tree().create_timer(0.5).timeout   # HM's intro card (hm_intro.gd) still over it
 			await get_tree().create_timer(1.0).timeout
 			get_viewport().get_texture().get_image().save_png("user://hm_shot_dialog.png")
-			_answered.emit(false)).call()
+			_answered.emit(test_yes)).call()
 	var yes: bool = await _answered
 	_dialog.visible = false
 	return yes
-
-
-## The servers the player said yes to (their mods download without asking again).
-func _trusted(r: Dictionary) -> bool:
-	return _read_list(TRUST_FILE).has(_key(r))
-
-
-func _trust(r: Dictionary) -> void:
-	var list := _read_list(TRUST_FILE)
-	if not list.has(_key(r)):
-		list.append(_key(r))
-		_write_list(TRUST_FILE, list)
 
 
 func _top_bar() -> Control:
