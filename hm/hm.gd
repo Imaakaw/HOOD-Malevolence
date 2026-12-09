@@ -4,8 +4,8 @@ extends Node
 ## - HOOD must be installed through Steam (its app manifest in a Steam library), Steam running and the account
 ##   owning HOOD; else a message and HM closes;
 ## - HM.pck and Steam's DLLs are hard links to the Steam copy's files; HM.exe is a copy of HOOD.exe with HM's icon
-##   (make_exe.ps1, which notes the HOOD.exe it was made from in exe_source.txt). After a Steam update HM makes them
-##   again and starts over by itself;
+##   (HM_Setup.exe, kept as hm\hm_setup.exe, which notes the HOOD.exe it was made from in exe_source.txt). After a
+##   Steam update HM has hm_setup.exe make them again and start HM over;
 ## - DirectX 12 always;
 ## - HOOD's "made by AOZ" card never plays: HM's own (hm_intro.gd: HM's logo, then the credit to AOZ) does;
 ## - its own screen (hm_ui.gd) instead of HOOD's main menu: servers, settings, mods, quit. Joining stays in this
@@ -108,15 +108,6 @@ func _reg(key: String, value: String) -> String:
 	return ""
 
 
-## The files HM links to the Steam copy (HM.exe is made by make_exe.ps1 instead).
-func _links(game: String) -> Dictionary:
-	var pairs := {"HOOD.pck": "HM.pck", "steam_appid.txt": "steam_appid.txt"}
-	for f in DirAccess.get_files_at(game):
-		if f.get_extension().to_lower() == "dll":
-			pairs[f] = f
-	return pairs
-
-
 ## A Steam update writes a new HOOD.exe / HOOD.pck: HM's links and copy still hold the old ones.
 func _outdated(game: String) -> bool:
 	var pck := game.path_join("HOOD.pck")
@@ -133,25 +124,15 @@ static func _size(path: String) -> int:
 	return f.get_length() if f != null else -1
 
 
-## HM is running from the files it has to replace: a small script waits for HM to close, makes HM.exe again (with
-## HM's icon) and links the rest again, then starts HM once more.
+## HM is running from the files it has to replace: hm\hm_setup.exe (HM's installer, kept there) waits for HM to
+## close, makes HM.exe (with HM's icon) and the links again, then starts HM once more.
 func _relink_and_restart(game: String) -> void:
-	var here := OS.get_executable_path().get_base_dir().replace("/", "\\")
-	var steam_dir := game.replace("/", "\\")
-	var lines := PackedStringArray(["@echo off", "timeout /t 2 /nobreak >nul",
-		"powershell -NoProfile -ExecutionPolicy Bypass -File \"%s\\hm\\make_exe.ps1\" -GameDir \"%s\"" % [here, steam_dir]])
-	var pairs := _links(game)
-	for name: String in pairs:
-		var to := "%s\\%s" % [here, pairs[name]]
-		var from := "%s\\%s" % [steam_dir, name]
-		lines.append("del /f \"%s\" >nul 2>nul" % to)
-		lines.append("mklink /H \"%s\" \"%s\" >nul || copy /y \"%s\" \"%s\" >nul" % [to, from, from, to])
-	lines.append("start \"\" \"%s\\HM.exe\" --rendering-driver d3d12 -- --no-intro" % here)
-	var script := OS.get_user_data_dir().path_join("hm_update.cmd")
-	var f := FileAccess.open(script, FileAccess.WRITE)
-	f.store_string("\r\n".join(lines) + "\r\n")
-	f.close()
-	OS.create_process("cmd", ["/c", script.replace("/", "\\")])
+	var setup := OS.get_executable_path().get_base_dir().path_join("hm/hm_setup.exe")
+	if not FileAccess.file_exists(setup):
+		_close(_t("HOOD se actualizó: vuelve a abrir el instalador de HOOD Malevolence (HM_Setup.exe).",
+			"HOOD was updated: run HOOD Malevolence's setup (HM_Setup.exe) again."))
+		return
+	OS.create_process(setup.replace("/", "\\"), ["--relink", game.replace("/", "\\")])
 	get_tree().quit()
 
 

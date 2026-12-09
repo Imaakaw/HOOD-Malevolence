@@ -24,13 +24,18 @@ está abierto con una cuenta que tiene HOOD. Si no, avisa y se cierra.
 
 **Siempre DirectX 12**, sin la intro de HOOD y sin reiniciarse para cambiar de sistema gráfico.
 
-**Instalar:** `powershell -ExecutionPolicy Bypass -File install_hm.ps1` (si no encuentra HOOD: `-GameDir "ruta\a\HOOD"`).
-Crea la carpeta `HOOD Malevolence` junto a la de HOOD y el acceso directo **HOOD Malevolence** en el escritorio.
+**Instalar:** descarga `HM_Setup.exe` (en Releases) y ábrelo. Busca HOOD en Steam, crea la carpeta `HOOD Malevolence`
+junto a la de HOOD y el acceso directo **HOOD Malevolence** en el escritorio. Para reparar, ábrelo otra vez.
+Opciones: `--game "ruta\a\HOOD"`, `--quiet` (sin ventanas). Windows puede avisar la primera vez porque el exe no está
+firmado: "Más información" → "Ejecutar de todas formas".
+
+**Compilar el instalador:** `setup\build.cmd` (solo necesita Windows: usa el compilador de C# que trae .NET Framework).
+Deja `dist\HM_Setup.exe`, con el código de `hm\` y `override.cfg` dentro (`setup\HMSetup.cs`).
 
 **Cómo está hecho:**
-- `HM.exe` es una copia de tu `HOOD.exe` con el icono de HM (`hm/make_exe.ps1`); `HM.pck` es un enlace duro a tu
-  `HOOD.pck` (el mismo archivo con otro nombre, sin ocupar más). Si Steam actualiza HOOD, HM lo nota al abrirse, los
-  rehace y se vuelve a abrir solo.
+- `HM.exe` es una copia de tu `HOOD.exe` con el icono de HM; `HM.pck` es un enlace duro a tu `HOOD.pck` (el mismo
+  archivo con otro nombre, sin ocupar más). Los hace el instalador, que se queda como `hm\hm_setup.exe`: si Steam
+  actualiza HOOD, HM lo nota al abrirse, se cierra, `hm_setup.exe --relink` los rehace y HM se vuelve a abrir solo.
 - Al arrancar no sale el "made by AOZ" de HOOD: sale la intro de HM (`hm/hm_intro.gd`): el logo de HOOD Malevolence y
   después los créditos: HOOD es un juego de AOZ, todos los créditos a AOZ, HM es solo un launcher para servidores
   dedicados. Los logos están en `hm/` (`logo.png`, `wordmark.png`, `hm.ico`); los originales y la herramienta que
@@ -66,13 +71,18 @@ HOOD. If not, it says so and closes.
 
 **Always DirectX 12**, without HOOD's intro and without restarting onto another graphics API.
 
-**Install:** `powershell -ExecutionPolicy Bypass -File install_hm.ps1` (when HOOD is not found: `-GameDir "path\to\HOOD"`).
-It makes a `HOOD Malevolence` folder next to HOOD's and a **HOOD Malevolence** desktop shortcut.
+**Install:** download `HM_Setup.exe` (from Releases) and open it. It finds HOOD through Steam, makes a
+`HOOD Malevolence` folder next to HOOD's and a **HOOD Malevolence** desktop shortcut. To repair, open it again.
+Options: `--game "path\to\HOOD"`, `--quiet` (no windows). Windows may warn the first time because the exe is not
+signed: "More info" → "Run anyway".
+
+**Build the setup:** `setup\build.cmd` (needs only Windows: the C# compiler that comes with .NET Framework). It makes
+`dist\HM_Setup.exe`, with `hm\` and `override.cfg` inside (`setup\HMSetup.cs`).
 
 **How it is made:**
-- `HM.exe` is a copy of your `HOOD.exe` with HM's icon (`hm/make_exe.ps1`); `HM.pck` is a hard link to your
-  `HOOD.pck` (the same file under another name, no extra space). After a Steam update HM notices at start, makes
-  them again and starts over by itself.
+- `HM.exe` is a copy of your `HOOD.exe` with HM's icon; `HM.pck` is a hard link to your `HOOD.pck` (the same file
+  under another name, no extra space). The setup makes them and stays as `hm\hm_setup.exe`: after a Steam update HM
+  notices at start, closes, `hm_setup.exe --relink` makes them again and HM starts over by itself.
 - HOOD's "made by AOZ" card never plays: HM's own does (`hm/hm_intro.gd`): the HOOD Malevolence logo, then the
   credit: HOOD is a game by AOZ, all credit to AOZ, HM is only a launcher for dedicated servers. The logos are in
   `hm/` (`logo.png`, `wordmark.png`, `hm.ico`); the originals and the tool that made them, in `art/`.
